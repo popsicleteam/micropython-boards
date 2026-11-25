@@ -7,7 +7,10 @@ FONT_NAME = "puhui-Regular"
 FONT_SIZES = [
     [14, 2],
     [16, 4],
+    [18, 4],
     [20, 4],
+    [22, 4],
+    [24, 4],
 ]
 
 REPO = Path(__file__).resolve().parent.parent

@@ -30,6 +30,39 @@ MICROPY_DIR = REPO / "micropython"
 PORT_DIR = MICROPY_DIR / "ports"
 JOBS = str(os.cpu_count() or 4)
 
+# 复制源码时保留的顶层目录（docs/tests/ports 等不复制）
+SOURCE_NAME = "micropython"
+COPY_DIRS = ("py", "extmod", "lib", "drivers", "shared", "tools", "mpy-cross")
+# 编译需要的子模块，按 port 区分（是该 port 的并集，含板卡可选依赖）
+# 新增 port 时在这里补路径，未列出的 port 只初始化 DEFAULT_SUBMODULES
+SUBMODULES = {
+    "esp32": ("lib/micropython-lib", "lib/berkeley-db-1.xx"),
+    "rp2": (
+        "lib/micropython-lib",
+        "lib/pico-sdk",
+        "lib/mbedtls",
+        "lib/tinyusb",
+        "lib/btstack",
+        "lib/mynewt-nimble",
+        "lib/cyw43-driver",
+        "lib/wiznet5k",
+        "lib/lwip",
+    ),
+    "stm32": (
+        "lib/micropython-lib",
+        "lib/CMSIS_6",
+        "lib/libhydrogen",
+        "lib/stm32lib",
+        "lib/tinyusb",
+        "lib/mbedtls",
+        "lib/lwip",
+    ),
+    "nrf": ("lib/micropython-lib", "lib/CMSIS_6", "lib/nrfx", "lib/tinyusb"),
+    "samd": ("lib/micropython-lib", "lib/CMSIS_6", "lib/asf4", "lib/tinyusb"),
+    "qemu": ("lib/micropython-lib", "lib/berkeley-db-1.xx"),
+}
+DEFAULT_SUBMODULES = ("lib/micropython-lib",)
+
 BASH = "bash"
 
 
@@ -45,6 +78,124 @@ def link(dest, target):
     dest.parent.mkdir(parents=True, exist_ok=True)
     os.symlink(os.path.relpath(target, dest.parent), dest)
     say(f"linked {dest.relative_to(REPO)} -> {target}")
+
+
+def is_git_repo(path):
+    # 不能用 git rev-parse：它会向上找到父级仓库，把普通子目录误判为仓库
+    return (path / ".git").exists() or (path / ".git").is_symlink()
+
+
+def has_content(path):
+    return path.is_dir() and any(path.iterdir())
+
+
+def git_version_env():
+    # 源码副本里没有 .git，git 会向上找到本仓库，导致固件版本号变成外层仓库的哈希
+    if not is_git_repo(MICROPY_DIR):
+        return {}
+    env = {}
+    for key, args in (
+        (
+            "MICROPY_GIT_TAG",
+            ("describe", "--dirty", "--always", "--match", "v[1-9].*", "--abbrev=10"),
+        ),
+        ("MICROPY_GIT_HASH", ("rev-parse", "--short", "HEAD")),
+    ):
+        result = subprocess.run(
+            ["git", "-C", str(MICROPY_DIR), *args],
+            check=False,
+            encoding="utf-8",
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+        value = result.stdout.strip()
+        if result.returncode != 0 or not value:
+            continue
+        if key == "MICROPY_GIT_TAG" and "-" in value:
+            # 与 py/makeversionhdr.py 的转换保持一致
+            base, _, rest = value.partition("-")
+            value = f"{base}-{rest.replace('-', '.')}"
+        env[key] = value
+    return env
+
+
+def copy_source(src, dest, port):
+    say(f"copying micropython source into {dest.relative_to(REPO)}")
+    dest.mkdir(parents=True, exist_ok=True)
+    for name in COPY_DIRS:
+        entry = src / name
+        if entry.is_dir():
+            shutil.copytree(
+                entry,
+                dest / name,
+                symlinks=True,
+                dirs_exist_ok=True,
+                ignore=shutil.ignore_patterns(".git"),
+            )
+    # 顶层文件（LICENSE、README.md 等）
+    for entry in src.iterdir():
+        if entry.is_file():
+            shutil.copy2(entry, dest / entry.name)
+    port_dir = src / "ports" / port
+    if port_dir.exists():
+        shutil.copytree(
+            port_dir,
+            dest / "ports" / port,
+            symlinks=True,
+            dirs_exist_ok=True,
+            ignore=shutil.ignore_patterns(".git", "build-*"),
+        )
+
+
+def port_submodules(port):
+    # 该 port 编译需要的子模块。
+    return SUBMODULES.get(port, DEFAULT_SUBMODULES)
+
+
+def sync_submodules(dest, port):
+    # 旧副本里缺的子模块，从原始仓库补齐
+    for path in port_submodules(port):
+        source = MICROPY_DIR / path
+        target = dest / path
+        if has_content(source) and not has_content(target):
+            shutil.copytree(
+                source,
+                target,
+                symlinks=True,
+                dirs_exist_ok=True,
+                ignore=shutil.ignore_patterns(".git"),
+            )
+
+
+def update_submodules(port):
+    # 确保原始 micropython 里用到的子模块已初始化，复制出来才完整。
+    if not is_git_repo(MICROPY_DIR):
+        return
+    paths = port_submodules(port)
+    missing = [path for path in paths if not has_content(MICROPY_DIR / path)]
+    if not missing:
+        return
+    say(f"updating micropython submodules: {', '.join(missing)}")
+    cmd = ["git", "-C", str(MICROPY_DIR), "submodule", "update", "--init"]
+    try:
+        # 与 py/mkrules.mk 一致：优先 blobless 克隆，git 版本过低时回退
+        run(cmd + ["--filter=blob:none", *missing], stderr=subprocess.DEVNULL)
+    except subprocess.CalledProcessError:
+        run(cmd + missing)
+
+
+def prepare_source(port, board):
+    # 把 micropython 源码复制到 build 目录，存在则复用，返回源码路径。
+    dest = BUILD_DIR / port / board / SOURCE_NAME
+    if dest.exists():
+        sync_submodules(dest, port)
+        return dest
+
+    tmp = dest.with_name(dest.name + ".tmp")
+    shutil.rmtree(tmp, ignore_errors=True)
+    copy_source(MICROPY_DIR, tmp, port)
+    tmp.rename(dest)
+    return dest
 
 
 def clone_dep(name, dest):
@@ -152,12 +303,11 @@ def ensure_espidf(env_path):
     else:
         clone_dep("esp-idf", idf_path)
         # 安装环境
-        run(f'{idf_path / "install.sh"}')
+        run(f"{idf_path / 'install.sh'}")
     return idf_path
 
 
-def ensure_idf_deps(board_config):
-    port_path = PORT_DIR / "esp32"
+def ensure_idf_deps(board_config, port_path):
     main_deps_yml = port_path / "main" / "idf_component.yml"
     main_deps = read_config(main_deps_yml)
     if board_config.get("modules") is not None:
@@ -170,9 +320,8 @@ def ensure_idf_deps(board_config):
                     yaml.dump(main_deps, f, allow_unicode=True)
 
 
-def ensure_sdkconfig(board_config):
+def ensure_sdkconfig(board_config, port_path):
     sdkconfig = []
-    port_path = PORT_DIR / board_config["port"]
     board_path = port_path / "boards" / board_config["board"]
 
     partition_csv = board_path / "partitions.csv"
@@ -196,12 +345,15 @@ def ensure_sdkconfig(board_config):
             sdkconfig.append(f"CONFIG_{key}={val}")
 
     if len(sdkconfig) > 0:
-        with open(
-            PORT_DIR / "esp32" / "boards" / board_config["board"] / "sdkconfig.board",
-            "a",
-            encoding="utf-8",
-        ) as f:
-            f.write("\n".join(sdkconfig) + "\n")
+        sdkconfig_path = board_path / "sdkconfig.board"
+        existing = (
+            sdkconfig_path.read_text(encoding="utf-8").splitlines()
+            if sdkconfig_path.exists()
+            else []
+        )
+        with open(sdkconfig_path, "a", encoding="utf-8") as f:
+            for line in sdkconfig:
+                writeline(f, line, existing)
 
 
 def writeline(f, line, search):
@@ -209,9 +361,46 @@ def writeline(f, line, search):
         f.write(f"{line}\n")
 
 
-def ensure_modules(board_config):
-    port = board_config["port"]
-    board_path = PORT_DIR / port / "boards" / board_config["board"]
+def set_cmake_option(path, name, value):
+    # 写入 mpconfigboard.cmake 里的 set(<name> ...)，重复编译时不会累积重复行。
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    lines = [line for line in lines if not line.startswith(f"set({name} ")]
+    lines.append(f'set({name} "{value}")')
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def ensure_lvgl_fonts(board_config, mpconfigboard_cmake):
+    # lvgl 字体选择：
+    #   lvgl_fonts:
+    #     - font_puhui_14
+    #     - font_puhui_16
+    #   lvgl_font_default: font_puhui_14   # 可选，缺省为列表第一个
+    fonts = board_config.get("lvgl_fonts")
+    if fonts is None:
+        return
+    if isinstance(fonts, str):
+        fonts = [fonts]
+
+    fonts_dir = MODULES_DIR / "lvgl" / "fonts"
+    available = sorted(p.stem for p in fonts_dir.glob("*.c"))
+    unknown = [font for font in fonts if font not in available]
+    if not fonts or unknown:
+        names = ", ".join(unknown) if unknown else "（空列表）"
+        say(f"lvgl_fonts 配置有误: {names}")
+        say(f"可选字体: {', '.join(available)}")
+        raise SystemExit(1)
+
+    default = board_config.get("lvgl_font_default") or fonts[0]
+    if default not in fonts:
+        say(f"lvgl_font_default {default} 不在 lvgl_fonts 中")
+        raise SystemExit(1)
+
+    set_cmake_option(mpconfigboard_cmake, "LVGL_FONTS", ";".join(fonts))
+    set_cmake_option(mpconfigboard_cmake, "LVGL_FONT_DEFAULT", default)
+
+
+def ensure_modules(board_config, port_path):
+    board_path = port_path / "boards" / board_config["board"]
 
     manifest_py = board_path / "manifest.py"
     with open(manifest_py, "a", encoding="utf-8") as f:
@@ -234,15 +423,18 @@ def ensure_modules(board_config):
                 mod_path = Path(mod)
                 if (MODULES_DIR / mod_path).exists():  # ex. lvgl
                     writeline(
-                        f, f'include("$(MPY_DIR)/../modules/{mod_path}")', manifest
+                        f,
+                        f'include("{(MODULES_DIR / mod_path).as_posix()}")',
+                        manifest,
                     )
                 elif (BOARDS_DIR / mod_path).exists():  # ex. boards/extmod
                     writeline(
-                        f, f'include("$(MPY_DIR)/../boards/{mod_path}")', manifest
+                        f,
+                        f'include("{(BOARDS_DIR / mod_path).as_posix()}")',
+                        manifest,
                     )
                 elif mod_path.exists():  # ex. /path/you/extmod
-                    rel_mod_path = mod_path.relative_to(REPO)
-                    writeline(f, f'include("$(MPY_DIR)/../{rel_mod_path}")', manifest)
+                    writeline(f, f'include("{mod_path.resolve()}")', manifest)
                 else:  # ex. aioble
                     writeline(f, f'require("{mod}")', manifest)
 
@@ -253,7 +445,7 @@ def ensure_modules(board_config):
                 if (MODULES_DIR / "devices" / drv_path).exists():
                     writeline(
                         f,
-                        f'include("$(MPY_DIR)/../modules/devices/{drv_path}")',
+                        f'include("{(MODULES_DIR / "devices" / drv_path).as_posix()}")',
                         manifest,
                     )
 
@@ -270,8 +462,7 @@ def ensure_modules(board_config):
                     writeline(f, f'module("{mod}")', manifest)
 
 
-def ensure_board(board_config, arg_board):
-    port_path = PORT_DIR / board_config["port"]
+def ensure_board(board_config, arg_board, port_path):
     base_path = port_path / "boards" / board_config["base"]
     board_path = port_path / "boards" / board_config["board"]
     if base_path.exists():
@@ -288,16 +479,16 @@ def ensure_board(board_config, arg_board):
     )
 
 
-def make_mpy_cross():
-    dest = MICROPY_DIR / "mpy-cross" / "build" / "mpy-cross"
+def make_mpy_cross(source_dir):
+    dest = source_dir / "mpy-cross" / "build" / "mpy-cross"
     if not dest.exists():
         run(
-            ["make", "-C", str(MICROPY_DIR / "mpy-cross"), "-j", JOBS],
+            ["make", "-C", str(source_dir / "mpy-cross"), "-j", JOBS],
             stdout=subprocess.DEVNULL,
         )
 
 
-def make_board(prefix, board_config):
+def make_board(prefix, board_config, port_path):
     port = board_config["port"]
     board = board_config["board"]
     variant = board_config.get("variant")
@@ -306,7 +497,7 @@ def make_board(prefix, board_config):
     make = [
         "make",
         "-C",
-        str(PORT_DIR / port),
+        str(port_path),
         f"BUILD={build_path}",
     ]
     if board:
@@ -314,14 +505,11 @@ def make_board(prefix, board_config):
         if variant:
             make.append(f"BOARD_VARIANT={variant}")
 
-    subprocess.run(
-        [BASH, "-c", prefix + shlex.join(make + ["clean"])],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
     try:
-        cmds = [shlex.join(c) for c in [make + ["submodules"], make]]
-        run([BASH, "-c", prefix + " && ".join(cmds)])
+        run(
+            [BASH, "-c", prefix + shlex.join(make)],
+            env={**os.environ, **git_version_env()},
+        )
     except subprocess.CalledProcessError:
         return
 
@@ -331,51 +519,91 @@ def make_board(prefix, board_config):
             return firmware_path
 
 
-def esptool_merge_romfs(flasher_args, romfs_img, board_path, output_path):
+def read_partitions(board_path):
+    # 读取 partitions.csv，返回 {分区名: 偏移地址}。
     partition_csv = board_path / "partitions.csv"
+    partitions = {}
     if not partition_csv.exists():
-        return
+        return partitions
+    for line in partition_csv.read_text(encoding="utf-8").splitlines():
+        line = line.partition("#")[0].strip()
+        if not line:
+            continue
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) >= 4 and parts[3]:
+            partitions[parts[0]] = parts[3]
+    return partitions
 
+
+def esptool_merge(flasher_args, extra_files, output_path):
+    # 生成 esptool merge_bin 命令，extra_files 为 (分区偏移, 文件) 列表。
     cmd = ["esptool.py"]
     cmd.extend(["--chip", flasher_args.get("extra_esptool_args", {}).get("chip", "")])
     cmd.extend(["merge_bin", "-o", str(output_path)])
     cmd.extend(flasher_args.get("write_flash_args", []))
 
-    entries = {}
     base_path = output_path.parent
+    entries = {}
     for addr_str, file_path in flasher_args.get("flash_files", {}).items():
-        entries[int(addr_str, 16)] = (addr_str, str(base_path / Path(file_path)))
+        entries[int(addr_str, 16)] = str(base_path / Path(file_path))
+    for addr_str, file_path in extra_files:
+        entries[int(addr_str, 16)] = str(file_path)
     for addr_int in sorted(entries):
-        addr_str, file_path = entries[addr_int]
-        cmd.extend([addr_str, file_path])
-
-    for line in partition_csv.read_text(encoding="utf-8").splitlines():
-        line = line.partition("#")[0].strip()
-        if line:
-            parts = [p.strip() for p in line.split(",")]
-            if parts[0] == "romfs":
-                cmd.extend([parts[3], str(romfs_img)])
-                break
+        cmd.extend([hex(addr_int), entries[addr_int]])
     return cmd
 
 
-def make_romfs(prefix, romfs_path, firmware_path):
+def partition_data_files(board_dir, partitions, romfs_path):
+    # 以分区名命名的板级目录：(分区偏移, 目录里的文件)。
+    extra_files = []
+    for path in sorted(board_dir.iterdir()):
+        if not path.is_dir() or path == romfs_path:
+            continue
+        offset = partitions.get(path.name)
+        if offset is None:
+            continue
+        files = [p for p in path.iterdir() if p.is_file() and p.name != ".DS_Store"]
+        if len(files) > 1:
+            say(f"error: {path.relative_to(board_dir)} 里只能放一个文件")
+            raise SystemExit(1)
+        if files:
+            extra_files.append((offset, files[0]))
+    return extra_files
+
+
+def make_merged_firmware(prefix, board_dir, firmware_path):
+    # 把 romfs 和分区 raw data 合并进 firmware，返回 merged 文件路径。
     build_path = firmware_path.parent
 
     flasher_args_json = build_path / "flasher_args.json"
     if not flasher_args_json.exists():
         return
 
-    romfs_img = build_path / "romfs.img"
-    output_path = build_path / f"merged_{os.path.basename(firmware_path)}"
+    partitions = read_partitions(board_dir)
+    if not partitions:
+        return
 
-    cmds = [["mpremote", "romfs", "-o", str(romfs_img), "build", str(romfs_path)]]
+    cmds = []
+    extra_files = []
+
+    # romfs 需要先编译成镜像
+    romfs_path = board_dir / "romfs"
+    if romfs_path.is_dir() and "romfs" in partitions:
+        romfs_img = build_path / "romfs.img"
+        cmds.append(
+            ["mpremote", "romfs", "-o", str(romfs_img), "build", str(romfs_path)]
+        )
+        extra_files.append((partitions["romfs"], romfs_img))
+
+    # 其余以分区名命名的目录，直接按原始数据合并
+    extra_files += partition_data_files(board_dir, partitions, romfs_path)
+    if not extra_files:
+        return
+
+    output_path = build_path / f"merged_{firmware_path.name}"
     with flasher_args_json.open(encoding="utf-8") as f:
         data = json.load(f)
-        cmd = esptool_merge_romfs(data, romfs_img, romfs_path.parent, output_path)
-        if not cmd:
-            return
-        cmds.append(cmd)
+        cmds.append(esptool_merge(data, extra_files, output_path))
 
     try:
         cmds = [shlex.join(c) for c in cmds]
@@ -388,16 +616,14 @@ def make_romfs(prefix, romfs_path, firmware_path):
 def build(args):
     # 检查编译环境
     ensure_micropython(os.environ.get("MICROPY_DIR"))
-    make_mpy_cross()
 
     # 读取开发板配置
     mpconfig_path = BOARDS_DIR / Path(args.board) / "mpconfig.yml"
-    if not mpconfig_path.exists():
-        # micorpython 原有开发板
+    custom_board = mpconfig_path.exists()
+    if not custom_board:
+        # micropython 原有开发板
         port, board = args.board.split("/")
-        port_path = PORT_DIR / port
-        board_path = port_path / "boards" / board
-        if not board_path.exists():
+        if not (PORT_DIR / port / "boards" / board).exists():
             say(f"not found {port}/{board}")
             return
         board_config = {}
@@ -414,22 +640,42 @@ def build(args):
         port = board_config["port"]
         board = re.sub(r"[^A-Za-z0-9]+", "_", args.board)
         board_config["board"] = board
-        port_path = PORT_DIR / port
-        board_path = port_path / "boards" / board
         if args.modules is not None:
             modules = []
             if board_config.get("modules") is not None:
                 modules += board_config["modules"]
             modules += args.modules.split(",")
             board_config["modules"] = modules
-        ensure_board(board_config, args.board)
+
+    # 复制源码到 build 目录，编译过程中的修改不会影响原始 micropython
+    # 子模块缺失时先初始化，保证复制出来的源码完整
+    update_submodules(port)
+    build_path = BUILD_DIR / port / board
+    if args.clean:
+        say(f"cleaning {build_path.relative_to(REPO)}")
+        shutil.rmtree(build_path, ignore_errors=True)
+    source_dir = prepare_source(port, board)
+    port_path = source_dir / "ports" / port
+    board_path = port_path / "boards" / board
+
+    if not has_content(source_dir / "lib" / "micropython-lib"):
+        say(
+            "warning: lib/micropython-lib 未初始化（源码副本里没有内容），请先执行：\n"
+            "  git -C micropython submodule update --init lib/micropython-lib"
+        )
+
+    make_mpy_cross(source_dir)
+
+    if custom_board:
+        ensure_board(board_config, args.board, port_path)
 
     # 检查模块
-    ensure_modules(board_config)
+    ensure_modules(board_config, port_path)
 
     # 编译配置
     prefix = ""
     mpconfigboard_cmake = board_path / "mpconfigboard.cmake"
+    ensure_lvgl_fonts(board_config, mpconfigboard_cmake)
     with open(mpconfigboard_cmake, "a", encoding="utf-8") as f:
         mpconfigboard = mpconfigboard_cmake.read_text()
 
@@ -444,8 +690,8 @@ def build(args):
         if port == "esp32":
             idf_path = ensure_espidf(os.environ.get("ESPIDF_DIR"))
             prefix = f'. "{idf_path / "export.sh"}" >/dev/null && '
-            ensure_idf_deps(board_config)
-            ensure_sdkconfig(board_config)
+            ensure_idf_deps(board_config, port_path)
+            ensure_sdkconfig(board_config, port_path)
             if (board_path / "sdkconfig.board").exists():
                 writeline(
                     f,
@@ -456,11 +702,9 @@ def build(args):
     # 修复 MICROPY_HW_BOARD_NAME 重复定义，修改默认 MICROPY_BANNER 显示文本
     mpconfigboard_h = board_path / "mpconfigboard.h"
     mpconfigboard = mpconfigboard_h.read_text()
-    mpconfigboard_h.write_text(
-        "#ifdef MICROPY_HW_BOARD_NAME\n#undef MICROPY_HW_BOARD_NAME\n#endif\n"
-        + mpconfigboard,
-        encoding="utf-8",
-    )
+    undef = "#ifdef MICROPY_HW_BOARD_NAME\n#undef MICROPY_HW_BOARD_NAME\n#endif\n"
+    if not mpconfigboard.startswith(undef):
+        mpconfigboard_h.write_text(undef + mpconfigboard, encoding="utf-8")
     with open(mpconfigboard_h, "a", encoding="utf-8") as f:
         writeline(
             f,
@@ -475,16 +719,14 @@ def build(args):
             )
 
     # 开始编译
-    firmware_path = make_board(prefix, board_config)
+    firmware_path = make_board(prefix, board_config, port_path)
 
-    # 清理
-    restore_micropy(mpconfig_path)
-
-    # 合并 romfs 资源
-    if firmware_path and firmware_path.exists():
-        romfs_path = BOARDS_DIR / Path(args.board) / "romfs"
-        if romfs_path.exists():
-            firmware_path = make_romfs(prefix, romfs_path, firmware_path)
+    # 合并 romfs / 分区 raw data
+    board_dir = BOARDS_DIR / Path(args.board)
+    if firmware_path and firmware_path.exists() and board_dir.is_dir():
+        firmware_path = (
+            make_merged_firmware(prefix, board_dir, firmware_path) or firmware_path
+        )
 
     if not firmware_path or not firmware_path.exists():
         return
@@ -509,23 +751,14 @@ def build(args):
         say(f" {firmware_zip}")
 
 
-def restore_micropy(mpconfig_path):
-    if mpconfig_path.exists():
-        board_config = read_config(mpconfig_path)
-        if board_config is not None:
-            port = board_config["port"]
-            board = re.sub(r"[^A-Za-z0-9]+", "_", args.board)
-            board_path = PORT_DIR / port / "boards" / board
-            shutil.rmtree(board_path, ignore_errors=True)
-    run(["git", "-C", str(MICROPY_DIR), "restore", "."])
-    run(["git", "-C", str(MICROPY_DIR), "clean", "-df"])
-
-
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="MicroPython firmware builder.")
     parser.add_argument("board", help="board")
     parser.add_argument("--variant")
     parser.add_argument("--modules", help="comma list: short names, full paths")
+    parser.add_argument(
+        "--clean", action="store_true", help="clean build cache before building"
+    )
     parser.add_argument("--deploy", action="store_true")
     parser.add_argument("--release", action="store_true")
     args = parser.parse_args()
@@ -533,4 +766,4 @@ if __name__ == "__main__":
     try:
         build(args)
     except KeyboardInterrupt:
-        restore_micropy(BOARDS_DIR / Path(args.board) / "mpconfig.yml")
+        say("\ncancelled")

@@ -640,11 +640,18 @@ extern void mp_lv_deinit_gc();
  *  @code
  *  #define LV_FONT_CUSTOM_DECLARE   LV_FONT_DECLARE(my_font_1) LV_FONT_DECLARE(my_font_2)
  *  @endcode
+ *
+ *  fonts 目录里实际编译哪些字体由 mpconfig.yml 的 lvgl_fonts 决定，
+ *  modules/lvgl/micropython.cmake 会通过编译宏覆盖下面两个默认值。
  */
+#ifndef LV_FONT_CUSTOM_DECLARE
 #define LV_FONT_CUSTOM_DECLARE LV_FONT_DECLARE(font_puhui_14) LV_FONT_DECLARE(font_puhui_16) LV_FONT_DECLARE(font_puhui_20)
+#endif
 
 /** Always set a default font */
+#ifndef LV_FONT_DEFAULT
 #define LV_FONT_DEFAULT &font_puhui_14
+#endif
 
 /** Enable handling large font and/or fonts with a lot of characters.
  *  The limit depends on the font size, font face and bpp.
