@@ -312,7 +312,10 @@ def ensure_idf_deps(board_config, port_path):
     main_deps = read_config(main_deps_yml)
     if board_config.get("modules") is not None:
         for mod in board_config["modules"]:
-            idf_deps = read_config(MODULES_DIR / mod / "idf_component.yml")
+            mod_path = Path(mod)
+            idf_deps = read_config(MODULES_DIR / mod_path / "idf_component.yml")
+            if idf_deps is None:
+                idf_deps = read_config(BOARDS_DIR / mod_path / "idf_component.yml")
             if idf_deps is not None and main_deps is not None:
                 for dep, ver in idf_deps["dependencies"].items():
                     main_deps["dependencies"][dep] = ver
@@ -474,7 +477,7 @@ def ensure_board(board_config, arg_board, port_path):
     shutil.copytree(
         str(BOARDS_DIR / Path(arg_board)),
         str(board_path),
-        ignore=shutil.ignore_patterns("mpconfig.yml", "romfs", "*.romfs"),
+        ignore=shutil.ignore_patterns("mpconfig.yml", "romfs", "*.romfs", "*_data"),
         dirs_exist_ok=True,
     )
 
