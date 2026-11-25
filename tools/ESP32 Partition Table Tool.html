@@ -1,0 +1,664 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ESP32 分区表工具 · 自定义下拉 · 粘贴解析 · 中英双语</title>
+  <style>
+    * { box-sizing: border-box; font-family: 'Segoe UI', Roboto, system-ui, sans-serif; }
+    body {
+      background: #1e1f2b; color: #e5e7eb; display: flex; justify-content: center;
+      align-items: center; min-height: 100vh; margin: 0; padding: 20px;
+    }
+    .container {
+      max-width: 1500px; width: 100%; background: #2d2f3e; border-radius: 24px;
+      padding: 24px 28px; box-shadow: 0 20px 40px rgba(0,0,0,0.6);
+      border: 1px solid #4b4e63; position: relative;
+    }
+    .lang-switch {
+      position: absolute; top: 24px; right: 28px; display: flex; gap: 6px;
+      background: #1b1d29; padding: 4px; border-radius: 40px; border: 1px solid #4b4e63;
+    }
+    .lang-switch button {
+      padding: 6px 16px; border-radius: 30px; font-size: 0.8rem; font-weight: 600;
+      border: none; background: transparent; color: #a1a5b8; cursor: pointer; transition: all 0.2s;
+    }
+    .lang-switch button.active { background: #fbbf24; color: #1e1f2b; }
+    .lang-switch button:hover:not(.active) { color: #e5e7eb; }
+    h1 {
+      font-size: 1.8rem; font-weight: 500; margin-top: 0; margin-bottom: 8px;
+      display: flex; align-items: center; gap: 10px; color: #f0e6d2;
+      letter-spacing: 0.5px; flex-wrap: wrap; padding-right: 140px;
+    }
+    h1 span {
+      background: #fbbf24; color: #1e1f2b; font-size: 0.9rem; font-weight: 600;
+      padding: 4px 12px; border-radius: 40px; letter-spacing: 0.3px;
+    }
+    .subtitle {
+      color: #a1a5b8; margin-bottom: 24px; font-size: 0.95rem;
+      border-left: 3px solid #fbbf24; padding-left: 16px;
+    }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; align-items: center; }
+    button {
+      background: #3e4053; border: none; color: #e5e7eb; padding: 8px 18px;
+      border-radius: 30px; font-weight: 500; font-size: 0.9rem; display: inline-flex;
+      align-items: center; gap: 8px; cursor: pointer; transition: all 0.2s;
+      border: 1px solid #5b5e77; letter-spacing: 0.3px; white-space: nowrap;
+    }
+    button:hover { background: #4d506a; border-color: #8b8fa8; transform: scale(1.02); }
+    button.primary { background: #fbbf24; color: #1e1f2b; border: 1px solid #fbbf24; font-weight: 600; }
+    button.primary:hover { background: #fcd34d; border-color: #fcd34d; }
+    button.danger { background: #7f3a3a; border-color: #a55; color: #ffe0e0; }
+    button.danger:hover { background: #9e4545; }
+    .table-wrapper {
+      overflow-x: auto; border-radius: 16px; border: 1px solid #464a61;
+      background: #262837; margin-bottom: 24px;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; min-width: 1000px; }
+    th {
+      text-align: left; padding: 14px 12px; background: #1f212f; color: #cbd5e1;
+      font-weight: 600; font-size: 0.8rem; text-transform: uppercase;
+      letter-spacing: 0.5px; border-bottom: 2px solid #3f4256; white-space: nowrap;
+    }
+    td { padding: 10px 12px; border-bottom: 1px solid #35384a; vertical-align: middle; }
+    tr:last-child td { border-bottom: none; }
+    tr:hover td { background: #2c2f42; }
+    input {
+      background: #1b1d29; border: 1px solid #4b4e63; color: #f1f3f5;
+      padding: 8px 12px; border-radius: 10px; font-size: 0.85rem; width: 100%;
+      font-family: 'JetBrains Mono', 'Fira Code', monospace; transition: border 0.15s;
+    }
+    input:focus {
+      outline: none; border-color: #fbbf24;
+      box-shadow: 0 0 0 2px rgba(251,191,36,0.2);
+    }
+
+    /* ===== 自定义下拉组件（圆角拼接修复） ===== */
+    .combo-wrapper {
+      position: relative;
+      width: 100%;
+      display: flex;
+      align-items: stretch;
+    }
+    /* 输入框：去掉右侧圆角，右侧边框由按钮补上 */
+    .combo-wrapper input {
+      flex: 1;
+      border-top-right-radius: 0;
+      border-bottom-right-radius: 0;
+      border-right: none;
+    }
+    /* 下拉按钮：左侧直角拼接，右侧圆角与整体一致 */
+    .combo-toggle {
+      width: 32px;
+      flex-shrink: 0;
+      background: #2d2f3e;
+      border: 1px solid #4b4e63;
+      border-left: none;
+      border-top-left-radius: 0;
+      border-bottom-left-radius: 0;
+      border-top-right-radius: 10px;
+      border-bottom-right-radius: 10px;
+      color: #cbd5e1;
+      font-size: 0.65rem;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: background 0.15s;
+    }
+    .combo-toggle:hover {
+      background: #3e4053;
+      color: #fbbf24;
+    }
+    /* 下拉面板：右边缘与按钮左边缘对齐 */
+    .combo-dropdown {
+      position: absolute;
+      top: calc(100% + 4px);
+      left: 0;
+      right: 32px;
+      max-height: 220px;
+      overflow-y: auto;
+      background: #1b1d29;
+      border: 1px solid #fbbf24;
+      border-radius: 12px;
+      box-shadow: 0 12px 30px rgba(0,0,0,0.5);
+      z-index: 999;
+      display: none;
+    }
+    .combo-dropdown.show { display: block; }
+    .combo-option {
+      padding: 8px 14px; font-size: 0.82rem;
+      font-family: 'JetBrains Mono', 'Fira Code', monospace;
+      color: #d4d9e8; cursor: pointer; transition: background 0.1s; white-space: nowrap;
+    }
+    .combo-option:hover { background: #3e4053; color: #fbbf24; }
+    .combo-option.selected { background: rgba(251,191,36,0.15); color: #fbbf24; }
+    .combo-empty {
+      padding: 10px 14px; font-size: 0.78rem; color: #7c829b; text-align: center;
+    }
+
+    .offset-cell {
+      font-family: 'JetBrains Mono', 'Fira Code', monospace;
+      background: #1e202c; padding: 6px 10px; border-radius: 8px;
+      font-weight: 500; color: #b7e1cd;
+    }
+    .hex-hint { font-size: 0.7rem; color: #8e94aa; margin-top: 4px; display: block; }
+    .output-section { margin-top: 16px; }
+    .output-header {
+      display: flex; justify-content: space-between; align-items: center;
+      margin-bottom: 8px; flex-wrap: wrap; gap: 10px;
+    }
+    .output-header h3 { margin: 0; font-weight: 500; color: #cbd5e1; font-size: 1rem; }
+    textarea {
+      width: 100%; background: #1b1d29; border: 1px solid #3e4157; color: #d4d9e8;
+      border-radius: 16px; padding: 18px 20px;
+      font-family: 'JetBrains Mono', 'Fira Code', monospace;
+      font-size: 0.85rem; line-height: 1.6; resize: vertical; min-height: 200px;
+      outline: none; white-space: pre; tab-size: 4;
+    }
+    textarea:focus { border-color: #fbbf24; box-shadow: 0 0 0 2px rgba(251,191,36,0.15); }
+    .notice {
+      color: #fbbf24; font-size: 0.8rem; background: rgba(251,191,36,0.1);
+      padding: 8px 14px; border-radius: 30px; display: inline-block;
+      border-left: 3px solid #fbbf24;
+    }
+    .footer-note { margin-top: 12px; color: #7c829b; font-size: 0.75rem; text-align: right; }
+    .error { color: #f87171; font-size: 0.8rem; margin-left: 10px; }
+    .success-msg { color: #6ee7b7; font-size: 0.8rem; margin-left: 10px; }
+    .col-actions { width: 60px; text-align: center; }
+    button.icon-btn {
+      padding: 6px 10px; border-radius: 20px; background: #3a3d4f;
+      border-color: #565a72; font-size: 0.8rem;
+    }
+    button.icon-btn:hover { background: #4f526b; }
+    .output-textarea-wrapper { position: relative; }
+    .paste-indicator {
+      position: absolute; top: 12px; right: 16px; font-size: 0.7rem; color: #6ee7b7;
+      background: rgba(110,231,183,0.1); padding: 4px 12px; border-radius: 30px;
+      border: 1px solid rgba(110,231,183,0.3); pointer-events: none;
+      opacity: 0; transition: opacity 0.3s;
+    }
+    .paste-indicator.show { opacity: 1; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <div class="lang-switch">
+    <button id="langZh" class="active">中文</button>
+    <button id="langEn">EN</button>
+  </div>
+  <h1><span id="titleText">🔧 ESP32 分区表工具</span></h1>
+  <div class="subtitle" id="subtitleText">修改分区大小/偏移量，自动重算后续分区；可自由添加或删除分区行</div>
+
+  <div class="toolbar">
+    <button id="resetBtn" class="danger">⟲ 重置为默认表</button>
+    <button id="addRowBtn" class="primary">➕ 添加分区</button>
+    <button id="copyBtn" class="primary">📋 复制分区表</button>
+    <button id="downloadBtn">⬇ 下载 partition-table.csv</button>
+    <span class="notice" id="noticeText">↕ 修改 size 后，下方所有 offset 自动调整；粘贴 CSV 到下方输出框可自动解析</span>
+  </div>
+
+  <div class="table-wrapper">
+    <table id="partitionTable">
+      <thead>
+        <tr>
+          <th id="thName">名称</th><th id="thType">类型</th><th id="thSubType">子类型</th>
+          <th id="thOffset">偏移量</th><th id="thSize">大小</th><th id="thFlags">标志</th>
+          <th class="col-actions" id="thActions">操作</th>
+        </tr>
+      </thead>
+      <tbody id="tableBody"></tbody>
+    </table>
+  </div>
+
+  <div class="output-section">
+    <div class="output-header">
+      <h3 id="outputTitle">📄 生成的分区表 (CSV 格式) — 可直接粘贴替换</h3>
+      <span id="errorMsg" class="error"></span>
+      <span id="successMsg" class="success-msg"></span>
+    </div>
+    <div class="output-textarea-wrapper">
+      <textarea id="outputArea" placeholder="在此粘贴 CSV 分区表内容，自动解析并更新表格..." spellcheck="false">加载中...</textarea>
+      <span id="pasteIndicator" class="paste-indicator">✅ 已自动解析</span>
+    </div>
+  </div>
+  <div class="footer-note" id="footerNote">偏移量基于前一分区结束位置计算 (自动 4KB 对齐)；粘贴 CSV 时忽略以 # 开头的注释行</div>
+</div>
+
+<script>
+  (function() {
+    const I18N = {
+      zh: {
+        title: '🔧 ESP32 分区表工具',
+        subtitle: '修改分区大小/偏移量，自动重算后续分区；可自由添加或删除分区行',
+        reset: '⟲ 重置为默认表', add: '➕ 添加分区', copy: '📋 复制分区表',
+        download: '⬇ 下载 partition-table.csv',
+        notice: '↕ 修改 size 后，下方所有 offset 自动调整；粘贴 CSV 到下方输出框可自动解析',
+        thName: '名称', thType: '类型', thSubType: '子类型', thOffset: '偏移量',
+        thSize: '大小', thFlags: '标志', thActions: '操作',
+        outputTitle: '📄 生成的分区表 (CSV 格式) — 可直接粘贴替换',
+        footerNote: '偏移量基于前一分区结束位置计算 (自动 4KB 对齐)；粘贴 CSV 时忽略以 # 开头的注释行',
+        deleteConfirm: '确定删除分区 "{name}" 吗？', keepOne: '至少保留一个分区',
+        invalidSize: '请输入有效的正整数 (十六进制如 0x1000 或十进制)',
+        sizeError: '⚠️ 大小必须为正整数 (如 0x6E0000 或 7208960)',
+        placeholder: '自定义', copied: '✅ 已复制', copyBtn: '📋 复制分区表',
+        newPartitionName: '新分区',
+        parseSuccess: '✅ 已从粘贴内容解析 {count} 个分区',
+        parseError: '❌ 解析失败：{msg}',
+        parseEmpty: '❌ 没有解析到任何分区，请检查输入格式',
+        outputPlaceholder: '在此粘贴 CSV 分区表内容，自动解析并更新表格...',
+        pasteAuto: '✅ 已自动解析',
+        noMatch: '无匹配选项，可直接输入'
+      },
+      en: {
+        title: '🔧 ESP32 Partition Table Tool',
+        subtitle: 'Edit sizes/offsets, auto-recalculate downstream partitions; add/remove rows freely',
+        reset: '⟲ Reset to Default', add: '➕ Add Partition', copy: '📋 Copy CSV',
+        download: '⬇ Download partition-table.csv',
+        notice: '↕ Changing size auto-adjusts all offsets below; paste CSV into the output box to auto-parse',
+        thName: 'Name', thType: 'Type', thSubType: 'SubType', thOffset: 'Offset',
+        thSize: 'Size', thFlags: 'Flags', thActions: 'Actions',
+        outputTitle: '📄 Generated Partition Table (CSV) — Paste to replace',
+        footerNote: 'Offsets based on previous partition end, aligned to 4KB; comment lines starting with # are ignored when pasting',
+        deleteConfirm: 'Delete partition "{name}"?', keepOne: 'At least one partition must remain',
+        invalidSize: 'Enter a valid positive integer (hex like 0x1000 or decimal)',
+        sizeError: '⚠️ Size must be a positive integer (e.g. 0x6E0000 or 7208960)',
+        placeholder: 'custom', copied: '✅ Copied', copyBtn: '📋 Copy CSV',
+        newPartitionName: 'new_partition',
+        parseSuccess: '✅ Parsed {count} partitions from pasted content',
+        parseError: '❌ Parse failed: {msg}',
+        parseEmpty: '❌ No partitions parsed, please check input format',
+        outputPlaceholder: 'Paste CSV partition table here, auto-parse and update table...',
+        pasteAuto: '✅ Auto-parsed',
+        noMatch: 'No match, type freely'
+      }
+    };
+
+    let currentLang = 'zh';
+    function t(key) { return I18N[currentLang][key] || key; }
+
+    const TYPE_OPTIONS = ['app', 'data'];
+    const SUBTYPE_OPTIONS = [
+      'factory', 'test', 'ota_0', 'ota_1', 'ota_2', 'ota_3', 'ota_4', 'ota_5',
+      'ota_6', 'ota_7', 'ota_8', 'ota_9', 'ota_10', 'ota_11', 'ota_12', 'ota_13',
+      'ota_14', 'ota_15', 'nvs', 'phy', 'spiffs', 'fat', 'coredump', '0x40', '0x8f'
+    ];
+
+    const DEFAULT_ROWS = [
+      { name: 'nvs',      type: 'data', subtype: 'nvs',     offset: 0x9000,  size: 0x6000,   flags: '' },
+      { name: 'phy_init', type: 'data', subtype: 'phy',     offset: 0xf000,  size: 0x1000,   flags: '' },
+      { name: 'factory',  type: 'app',  subtype: 'factory', offset: 0x10000, size: 0x6d4000, flags: '' },
+    ];
+
+    let rows = DEFAULT_ROWS.map(r => ({ ...r }));
+    const ALIGN = 0x1000;
+
+    function alignTo(addr) { return Math.ceil(addr / ALIGN) * ALIGN; }
+
+    function recalculateOffsets() {
+      for (let i = 1; i < rows.length; i++) {
+        const prev = rows[i-1];
+        rows[i].offset = alignTo(prev.offset + prev.size);
+      }
+    }
+
+    function parseHexOrDec(str) {
+      if (!str) return NaN;
+      str = str.trim();
+      return (str.startsWith('0x') || str.startsWith('0X')) ? parseInt(str, 16) : parseInt(str, 10);
+    }
+
+    function generateCSV() {
+      const headers = ['# Name', 'Type', 'SubType', 'Offset', 'Size', 'Flags'];
+      let lines = [headers.join(', ')];
+      rows.forEach(r => {
+        const offsetHex = '0x' + r.offset.toString(16);
+        const sizeHex = '0x' + r.size.toString(16);
+        lines.push(`${r.name}, ${r.type}, ${r.subtype}, ${offsetHex}, ${sizeHex}, ${r.flags}`);
+      });
+      return lines.join('\n');
+    }
+
+    // ===== 自定义下拉组件 =====
+    function createComboInput(value, options, onChange) {
+      const wrapper = document.createElement('div');
+      wrapper.className = 'combo-wrapper';
+
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.value = value;
+      input.placeholder = t('placeholder');
+      input.addEventListener('input', (e) => onChange(e.target.value));
+
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'combo-toggle';
+      toggle.textContent = '▼';
+      toggle.title = 'Show options';
+
+      const dropdown = document.createElement('div');
+      dropdown.className = 'combo-dropdown';
+
+      function renderOptions(filter) {
+        dropdown.innerHTML = '';
+        const filtered = options.filter(o =>
+          !filter || o.toLowerCase().includes(filter.toLowerCase())
+        );
+        if (filtered.length === 0) {
+          const empty = document.createElement('div');
+          empty.className = 'combo-empty';
+          empty.textContent = t('noMatch');
+          dropdown.appendChild(empty);
+          return;
+        }
+        filtered.forEach(opt => {
+          const item = document.createElement('div');
+          item.className = 'combo-option';
+          item.textContent = opt;
+          if (opt === input.value) item.classList.add('selected');
+          item.addEventListener('mousedown', (e) => {
+            e.preventDefault();
+            input.value = opt;
+            onChange(opt);
+            closeDropdown();
+          });
+          dropdown.appendChild(item);
+        });
+      }
+
+      function openDropdown() {
+        renderOptions('');
+        dropdown.classList.add('show');
+      }
+      function closeDropdown() {
+        dropdown.classList.remove('show');
+      }
+
+      toggle.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (dropdown.classList.contains('show')) closeDropdown();
+        else openDropdown();
+      });
+
+      input.addEventListener('input', () => {
+        if (dropdown.classList.contains('show')) renderOptions(input.value);
+      });
+
+      document.addEventListener('click', (e) => {
+        if (!wrapper.contains(e.target)) closeDropdown();
+      });
+
+      wrapper.appendChild(input);
+      wrapper.appendChild(toggle);
+      wrapper.appendChild(dropdown);
+      return wrapper;
+    }
+
+    function renderTable() {
+      const tbody = document.getElementById('tableBody');
+      tbody.innerHTML = '';
+
+      rows.forEach((row, index) => {
+        const tr = document.createElement('tr');
+
+        // Name
+        const nameTd = document.createElement('td');
+        const nameInput = document.createElement('input');
+        nameInput.type = 'text';
+        nameInput.value = row.name;
+        nameInput.addEventListener('input', (e) => {
+          rows[index].name = e.target.value;
+          document.getElementById('outputArea').value = generateCSV();
+        });
+        nameTd.appendChild(nameInput);
+        tr.appendChild(nameTd);
+
+        // Type
+        const typeTd = document.createElement('td');
+        typeTd.appendChild(createComboInput(row.type, TYPE_OPTIONS, (val) => {
+          rows[index].type = val;
+          document.getElementById('outputArea').value = generateCSV();
+        }));
+        tr.appendChild(typeTd);
+
+        // SubType
+        const subtypeTd = document.createElement('td');
+        subtypeTd.appendChild(createComboInput(row.subtype, SUBTYPE_OPTIONS, (val) => {
+          rows[index].subtype = val;
+          document.getElementById('outputArea').value = generateCSV();
+        }));
+        tr.appendChild(subtypeTd);
+
+        // Offset
+        const offsetTd = document.createElement('td');
+        const offsetSpan = document.createElement('span');
+        offsetSpan.className = 'offset-cell';
+        offsetSpan.textContent = '0x' + row.offset.toString(16);
+        const offsetHint = document.createElement('span');
+        offsetHint.className = 'hex-hint';
+        offsetHint.textContent = `(${row.offset})`;
+        offsetTd.appendChild(offsetSpan);
+        offsetTd.appendChild(offsetHint);
+        tr.appendChild(offsetTd);
+
+        // Size
+        const sizeTd = document.createElement('td');
+        const sizeInput = document.createElement('input');
+        sizeInput.type = 'text';
+        sizeInput.value = '0x' + row.size.toString(16);
+        sizeInput.addEventListener('change', (e) => {
+          let val = e.target.value.trim();
+          let num = parseHexOrDec(val);
+          if (isNaN(num) || num <= 0) {
+            alert(t('invalidSize'));
+            e.target.value = '0x' + rows[index].size.toString(16);
+            return;
+          }
+          rows[index].size = num;
+          recalculateOffsets();
+          renderTable();
+          document.getElementById('outputArea').value = generateCSV();
+        });
+        sizeInput.addEventListener('input', (e) => {
+          let val = e.target.value.trim();
+          let num = parseHexOrDec(val);
+          document.getElementById('errorMsg').textContent = (isNaN(num) || num <= 0) ? t('sizeError') : '';
+        });
+        sizeTd.appendChild(sizeInput);
+        const sizeHint = document.createElement('span');
+        sizeHint.className = 'hex-hint';
+        sizeHint.textContent = `(${row.size})`;
+        sizeTd.appendChild(sizeHint);
+        tr.appendChild(sizeTd);
+
+        // Flags
+        const flagsTd = document.createElement('td');
+        const flagsInput = document.createElement('input');
+        flagsInput.type = 'text';
+        flagsInput.value = row.flags;
+        flagsInput.addEventListener('input', (e) => {
+          rows[index].flags = e.target.value;
+          document.getElementById('outputArea').value = generateCSV();
+        });
+        flagsTd.appendChild(flagsInput);
+        tr.appendChild(flagsTd);
+
+        // 删除
+        const actionTd = document.createElement('td');
+        actionTd.className = 'col-actions';
+        const deleteBtn = document.createElement('button');
+        deleteBtn.className = 'icon-btn';
+        deleteBtn.innerHTML = '✕';
+        deleteBtn.title = 'Delete';
+        deleteBtn.addEventListener('click', () => {
+          if (rows.length <= 1) { alert(t('keepOne')); return; }
+          if (confirm(t('deleteConfirm').replace('{name}', row.name || 'unnamed'))) {
+            rows.splice(index, 1);
+            recalculateOffsets();
+            renderTable();
+            document.getElementById('outputArea').value = generateCSV();
+          }
+        });
+        actionTd.appendChild(deleteBtn);
+        tr.appendChild(actionTd);
+
+        tbody.appendChild(tr);
+      });
+    }
+
+    function addNewRow() {
+      let lastOffset = 0x10000, lastSize = 0x1000;
+      if (rows.length > 0) {
+        const last = rows[rows.length - 1];
+        lastOffset = last.offset;
+        lastSize = last.size;
+      }
+      const newOffset = alignTo(lastOffset + lastSize);
+      rows.push({
+        name: t('newPartitionName'), type: 'data', subtype: '',
+        offset: newOffset, size: 0x1000, flags: ''
+      });
+      recalculateOffsets();
+      renderTable();
+      document.getElementById('outputArea').value = generateCSV();
+    }
+
+    function resetToDefault() {
+      rows = DEFAULT_ROWS.map(r => ({ ...r }));
+      recalculateOffsets();
+      renderTable();
+      document.getElementById('outputArea').value = generateCSV();
+      document.getElementById('errorMsg').textContent = '';
+      document.getElementById('successMsg').textContent = '';
+      document.getElementById('pasteIndicator').classList.remove('show');
+    }
+
+    function copyToClipboard() {
+      const textarea = document.getElementById('outputArea');
+      navigator.clipboard.writeText(textarea.value).catch(() => {
+        textarea.select();
+        document.execCommand('copy');
+      });
+      const btn = document.getElementById('copyBtn');
+      const originalText = btn.textContent;
+      btn.textContent = t('copied');
+      setTimeout(() => { btn.textContent = t('copyBtn'); }, 1500);
+    }
+
+    function downloadCSV() {
+      const content = document.getElementById('outputArea').value;
+      const blob = new Blob([content], { type: 'text/csv;charset=utf-8;' });
+      const link = document.createElement('a');
+      const url = URL.createObjectURL(blob);
+      link.setAttribute('href', url);
+      link.setAttribute('download', 'partition-table.csv');
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    }
+
+    function parseCSVInput(text) {
+      const lines = text.split(/\r?\n/);
+      const parsed = [];
+      for (let line of lines) {
+        line = line.trim();
+        if (!line || line.startsWith('#')) continue;
+        let parts = line.split(',').map(s => s.trim());
+        if (parts.length < 5) continue;
+        const [name, type, subtype, offsetStr, sizeStr] = parts;
+        const flags = parts.length >= 6 ? parts[5] : '';
+        let offset = parseHexOrDec(offsetStr);
+        let size = parseHexOrDec(sizeStr);
+        if (isNaN(offset) || isNaN(size)) {
+          throw new Error(`分区 "${name}" 的 Offset 或 Size 格式无效`);
+        }
+        parsed.push({ name, type, subtype, offset, size, flags });
+      }
+      return parsed;
+    }
+
+    function handleOutputPaste(event) {
+      const pastedText = (event.clipboardData || window.clipboardData).getData('text');
+      if (!pastedText || !pastedText.trim()) return;
+      event.preventDefault();
+
+      const successMsg = document.getElementById('successMsg');
+      const errorMsg = document.getElementById('errorMsg');
+      const pasteIndicator = document.getElementById('pasteIndicator');
+      successMsg.textContent = '';
+      errorMsg.textContent = '';
+      pasteIndicator.classList.remove('show');
+
+      try {
+        const parsed = parseCSVInput(pastedText);
+        if (parsed.length === 0) {
+          errorMsg.textContent = t('parseEmpty');
+          return;
+        }
+        rows = parsed;
+        renderTable();
+        document.getElementById('outputArea').value = generateCSV();
+        successMsg.textContent = t('parseSuccess').replace('{count}', parsed.length);
+        pasteIndicator.textContent = t('pasteAuto');
+        pasteIndicator.classList.add('show');
+        setTimeout(() => pasteIndicator.classList.remove('show'), 2500);
+      } catch (err) {
+        errorMsg.textContent = t('parseError').replace('{msg}', err.message);
+        document.getElementById('outputArea').value = generateCSV();
+      }
+    }
+
+    function setLanguage(lang) {
+      currentLang = lang;
+      document.getElementById('langZh').classList.toggle('active', lang === 'zh');
+      document.getElementById('langEn').classList.toggle('active', lang === 'en');
+
+      document.getElementById('titleText').textContent = t('title');
+      document.getElementById('subtitleText').textContent = t('subtitle');
+      document.getElementById('noticeText').textContent = t('notice');
+      document.getElementById('thName').textContent = t('thName');
+      document.getElementById('thType').textContent = t('thType');
+      document.getElementById('thSubType').textContent = t('thSubType');
+      document.getElementById('thOffset').textContent = t('thOffset');
+      document.getElementById('thSize').textContent = t('thSize');
+      document.getElementById('thFlags').textContent = t('thFlags');
+      document.getElementById('thActions').textContent = t('thActions');
+      document.getElementById('outputTitle').textContent = t('outputTitle');
+      document.getElementById('footerNote').textContent = t('footerNote');
+      document.getElementById('resetBtn').innerHTML = t('reset');
+      document.getElementById('addRowBtn').innerHTML = t('add');
+      document.getElementById('copyBtn').innerHTML = t('copy');
+      document.getElementById('downloadBtn').innerHTML = t('download');
+      document.getElementById('outputArea').placeholder = t('outputPlaceholder');
+
+      renderTable();
+      document.getElementById('outputArea').value = generateCSV();
+      document.getElementById('errorMsg').textContent = '';
+      document.getElementById('successMsg').textContent = '';
+      document.getElementById('pasteIndicator').classList.remove('show');
+    }
+
+    function init() {
+      rows = DEFAULT_ROWS.map(r => ({ ...r }));
+      recalculateOffsets();
+      renderTable();
+      document.getElementById('outputArea').value = generateCSV();
+
+      document.getElementById('resetBtn').addEventListener('click', resetToDefault);
+      document.getElementById('addRowBtn').addEventListener('click', addNewRow);
+      document.getElementById('copyBtn').addEventListener('click', copyToClipboard);
+      document.getElementById('downloadBtn').addEventListener('click', downloadCSV);
+      document.getElementById('outputArea').addEventListener('paste', handleOutputPaste);
+      document.getElementById('langZh').addEventListener('click', () => setLanguage('zh'));
+      document.getElementById('langEn').addEventListener('click', () => setLanguage('en'));
+
+      setLanguage('zh');
+    }
+
+    init();
+  })();
+</script>
+</body>
+</html>
