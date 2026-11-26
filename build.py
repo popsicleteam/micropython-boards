@@ -29,6 +29,9 @@ RELEASE_DIR = REPO / "release"
 MICROPY_DIR = REPO / "micropython"
 PORT_DIR = MICROPY_DIR / "ports"
 JOBS = str(os.cpu_count() or 4)
+# --clean 时暂存/还原 IDF 已下载组件的目录（相对 ports/<port>）
+IDF_DEP_DIRS = ("managed_components", "lockfiles")
+COMPONENT_CACHE_DIR = BUILD_DIR / ".components"
 
 # 复制源码时保留的顶层目录（docs/tests/ports 等不复制）
 SOURCE_NAME = "micropython"
@@ -196,6 +199,35 @@ def prepare_source(port, board):
     copy_source(MICROPY_DIR, tmp, port)
     tmp.rename(dest)
     return dest
+
+
+def stash_idf_deps(port, board):
+    # 把已解析的 IDF 组件和 lock 暂存，clean 后还原，避免重新联网求解依赖。
+    port_path = BUILD_DIR / port / board / SOURCE_NAME / "ports" / port
+    stash_path = COMPONENT_CACHE_DIR / port / board
+    shutil.rmtree(stash_path, ignore_errors=True)
+    kept = False
+    for name in IDF_DEP_DIRS:
+        entry = port_path / name
+        if entry.exists():
+            stash_path.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(entry), str(stash_path / name))
+            kept = True
+    if not kept:
+        shutil.rmtree(stash_path, ignore_errors=True)
+        return None
+    return stash_path
+
+
+def restore_idf_deps(stash_path, port, board):
+    if stash_path is None:
+        return
+    port_path = BUILD_DIR / port / board / SOURCE_NAME / "ports" / port
+    for name in IDF_DEP_DIRS:
+        entry = stash_path / name
+        if entry.exists():
+            shutil.copytree(entry, port_path / name, symlinks=True, dirs_exist_ok=True)
+    shutil.rmtree(stash_path, ignore_errors=True)
 
 
 def clone_dep(name, dest):
@@ -477,7 +509,9 @@ def ensure_board(board_config, arg_board, port_path):
     shutil.copytree(
         str(BOARDS_DIR / Path(arg_board)),
         str(board_path),
-        ignore=shutil.ignore_patterns("mpconfig.yml", "romfs", "*.romfs", "*_data"),
+        ignore=shutil.ignore_patterns(
+            "mpconfig.yml", "romfs", "*.romfs", "*_data", "*.md"
+        ),
         dirs_exist_ok=True,
     )
 
@@ -508,11 +542,13 @@ def make_board(prefix, board_config, port_path):
         if variant:
             make.append(f"BOARD_VARIANT={variant}")
 
+    env = {**os.environ, **git_version_env()}
+    # idf-component-manager 默认每次 configure 都检查组件新版本（会重新求解依赖），
+    # 每次都要对 git 依赖（micropython/tinyusb-espressif）执行 git fetch，网络差时构建失败。
+    env.setdefault("IDF_COMPONENT_CHECK_NEW_VERSION", "0")
+
     try:
-        run(
-            [BASH, "-c", prefix + shlex.join(make)],
-            env={**os.environ, **git_version_env()},
-        )
+        run([BASH, "-c", prefix + shlex.join(make)], env=env)
     except subprocess.CalledProcessError:
         return
 
@@ -654,10 +690,13 @@ def build(args):
     # 子模块缺失时先初始化，保证复制出来的源码完整
     update_submodules(port)
     build_path = BUILD_DIR / port / board
+    stash_path = None
     if args.clean:
         say(f"cleaning {build_path.relative_to(REPO)}")
+        stash_path = stash_idf_deps(port, board)
         shutil.rmtree(build_path, ignore_errors=True)
     source_dir = prepare_source(port, board)
+    restore_idf_deps(stash_path, port, board)
     port_path = source_dir / "ports" / port
     board_path = port_path / "boards" / board
 
