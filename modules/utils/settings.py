@@ -37,12 +37,15 @@ class Settings:
         return buf
 
     def set_blob(self, key, value, commit=False):
+        # esp32.NVS.set_blob 只接受 buffer，这里与 jsonnvs 保持一致：str 按 UTF-8 编码
+        if isinstance(value, str):
+            value = value.encode()
         self._nvs.set_blob(key, value)
         if commit:
             self.commit()
 
-    def get_str(self, key, decode="utf-8"):
-        buf = bytearray()
+    def get_str(self, key, decode="utf-8", size=1024):
+        buf = bytearray(size)
         size = self._nvs.get_blob(key, buf)
         return buf[0:size].decode(decode)
 
