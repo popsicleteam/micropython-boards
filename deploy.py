@@ -105,7 +105,6 @@ def main():
     parser.add_argument("-p", "--port")
     parser.add_argument("-z", "--compress", default=0)
     parser.add_argument("--erase", action="store_true")
-    parser.add_argument("-f", "--firmware")
     args = parser.parse_args()
 
     # 读取开发板配置
