@@ -1,0 +1,23 @@
+port: esp32
+base: ESP32_GENERIC_S3
+variant: SPIRAM_OCT
+flash: 16MB
+modules:
+  - aioble
+  - aiohttp
+  - blerepl
+  - camera
+  - display/ili9341
+  - lvgl/esp32
+  - ntptime
+  - utils
+  - vision
+devices:
+  - others/xl9535
+sdkconfig:
+  SPIRAM_TYPE_ESPPSRAM64: True
+  FREERTOS_HZ: 1000
+  SCCB_CLK_FREQ: 400000
+  SCCB_HARDWARE_I2C_PORT0: True
+  CAMERA_CORE0: True
+  CAMERA_DMA_BUFFER_SIZE_MAX: 32768
