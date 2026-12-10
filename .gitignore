@@ -2,11 +2,21 @@
 /micropython
 /build/
 /release/
-/modules/lvgl/binding/
-/modules/vision/esp_vision/
-/modules/vision/ulab/
-/tools/esp-idf
-/tools/ttf/
 __pycache__/
 .cache/
 .DS_Store
+
+# skills
+.agents/skills/*
+!.agents/skills/*/
+
+# modules
+/modules/*
+!/modules/*/
+/modules/lvgl/binding/
+/modules/vision/esp_vision/
+/modules/vision/ulab/
+
+# tools
+/tools/esp-idf
+/tools/ttf/
