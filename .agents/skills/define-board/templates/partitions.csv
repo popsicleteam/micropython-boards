@@ -1,0 +1,8 @@
+# 16MB Flash + romfs 的最小示例。
+# 每个分区不能重叠；最后一个分区的结束地址必须 <= 0x1000000。
+# 修改后请检查 mpconfig.yml 的 flash 是否仍为 16MB。
+# Name,   Type, SubType, Offset,   Size,     Flags
+nvs,      data, nvs,     0x9000,   0x6000,
+phy_init, data, phy,     0xf000,   0x1000,
+factory,  app,  factory, 0x10000,  0x7f0000,
+romfs,    data, 0x8f,    0x800000, 0x1f0000,

@@ -1,0 +1,34 @@
+port: esp32
+base: ESP32_GENERIC_S3
+# 有 Octal PSRAM 时保留；无 PSRAM 或 Quad PSRAM 时删除
+variant: SPIRAM_OCT
+# 必须与实际 Flash 一致；只有存在 partitions.csv 时才用于生成 Flash 配置
+flash: 16MB
+banner: \x1b[1mVENDOR\x1b[0m BOARD
+
+modules:
+  - aioble
+  - aiohttp
+  - blerepl
+  - display/st77xx # ST7735 / ST7789
+  - lvgl/esp32 # 需要 LVGL 时保留
+  - ntptime
+  - utils
+  # - camera                # 需要摄像头时
+  # - vision                # 需要 espdl/ulab 视觉时
+
+devices:
+  # 只用实际存在的驱动；写错路径会被静默忽略
+  - others/button
+  - touch/cst8xx
+
+sdkconfig:
+  FREERTOS_HZ: 1000
+  SCCB_HARDWARE_I2C_PORT0: True
+  ESP_DEFAULT_CPU_FREQ_MHZ: 240
+  # 有 PSRAM 时可参考 aiotbit/atoms3r-cam 补充：
+  # SPIRAM_TYPE_ESPPSRAM64: True
+
+lvgl_fonts:
+  - font_puhui_16
+lvgl_font_default: font_puhui_16
