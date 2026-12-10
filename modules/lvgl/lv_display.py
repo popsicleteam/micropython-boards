@@ -30,18 +30,21 @@ def lv_display_register(disp, doublebuffer=True, factor=4):
 class LvglDisplay:
     def __init__(self, disp, doublebuffer=True, factor=4):
         self.disp = disp
+        self.factor = factor
+        self.doublebuffer = doublebuffer
 
         if not lv_utils.event_loop.is_running():
             self.event_loop = lv_utils.event_loop()
 
         color_format = lv.COLOR_FORMAT.RGB565
+        self.color_format = color_format
         self.pixel_size = lv.color_format_get_size(color_format)
         self.rgb565_swap_func = None if disp.bgr else lv.draw_sw_rgb565_swap
 
-        draw_buf1 = lv.draw_buf_create(
+        self.draw_buf1 = lv.draw_buf_create(
             disp.width, disp.height // factor, color_format, 0
         )
-        draw_buf2 = (
+        self.draw_buf2 = (
             lv.draw_buf_create(disp.width, disp.height // factor, color_format, 0)
             if doublebuffer
             else None
@@ -49,7 +52,7 @@ class LvglDisplay:
 
         self.disp_drv = lv.display_create(disp.width, disp.height)
         self.disp_drv.set_color_format(color_format)
-        self.disp_drv.set_draw_buffers(draw_buf1, draw_buf2)
+        self.disp_drv.set_draw_buffers(self.draw_buf1, self.draw_buf2)
         self.disp_drv.set_render_mode(lv.DISPLAY_RENDER_MODE.PARTIAL)
         self.disp_drv.set_flush_cb(self._flush_cb)
 
@@ -70,7 +73,45 @@ class LvglDisplay:
         disp.blit(area.x1, area.y1, w, h, data_view, is_blocking=False)
         disp_drv.flush_ready()
 
+    def __getattr__(self, name):
+        # 仅当本类没有该属性时，透传底层显示驱动的 API
+        if name == "disp":
+            raise AttributeError(name)
+        return getattr(self.disp, name)
+
+    def set_rotation(self, rot):
+        disp = self.disp
+        disp.set_rotation(rot)
+
+        self.disp_drv.set_resolution(disp.width, disp.height)
+
+        old_buf1 = self.draw_buf1
+        old_buf2 = self.draw_buf2
+        self.draw_buf1 = lv.draw_buf_create(
+            disp.width, disp.height // self.factor, self.color_format, 0
+        )
+        self.draw_buf2 = (
+            lv.draw_buf_create(
+                disp.width, disp.height // self.factor, self.color_format, 0
+            )
+            if self.doublebuffer
+            else None
+        )
+        self.disp_drv.set_draw_buffers(self.draw_buf1, self.draw_buf2)
+        if old_buf1:
+            old_buf1.destroy()
+        if old_buf2:
+            old_buf2.destroy()
+
+        lv.screen_active().invalidate()
+
     def deinit(self):
         if self.disp_drv:
             self.disp_drv.delete()
             self.disp_drv = None
+        if self.draw_buf1:
+            self.draw_buf1.destroy()
+            self.draw_buf1 = None
+        if self.draw_buf2:
+            self.draw_buf2.destroy()
+            self.draw_buf2 = None

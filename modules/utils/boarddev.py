@@ -36,6 +36,10 @@ if lv_touch_register is not None and lvgl_display:
 
 
 def __getattr__(name):
+    # 注册 LVGL 后，display 暴露封装后的 LvglDisplay（其内部再透传底层驱动 API）
+    if name == "display" and _devices.get("display") is not None:
+        return _devices["display"]
+
     attr = getattr(board_config, name, None)
     if attr is None or str(type(attr)) == "<class 'module'>":
         if _devices.get(name, None):
