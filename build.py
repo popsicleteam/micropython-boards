@@ -15,6 +15,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -434,6 +435,22 @@ def ensure_lvgl_fonts(board_config, mpconfigboard_cmake):
     set_cmake_option(mpconfigboard_cmake, "LVGL_FONT_DEFAULT", default)
 
 
+def ensure_i18n(arg_board, board_path):
+    board_dir = BOARDS_DIR / Path(arg_board)
+    if not (board_dir / "i18n").is_dir():
+        return
+    say(f"generating i18n for {arg_board}")
+    run(
+        [
+            sys.executable,
+            str(REPO / "tools" / "gen_i18n.py"),
+            arg_board,
+            "--out",
+            str(board_path),
+        ]
+    )
+
+
 def ensure_modules(board_config, port_path):
     board_path = port_path / "boards" / board_config["board"]
 
@@ -492,7 +509,13 @@ def ensure_modules(board_config, port_path):
         if (board_path / "modules").exists():
             writeline(f, 'freeze("modules")', manifest)
         else:
-            for mod in ("board_config.py", "boot.py", "main.py", "example.py"):
+            for mod in (
+                "board_config.py",
+                "boot.py",
+                "main.py",
+                "example.py",
+                "i18n.py",
+            ):
                 if (board_path / mod).exists():
                     writeline(f, f'module("{mod}")', manifest)
 
@@ -710,6 +733,7 @@ def build(args):
 
     if custom_board:
         ensure_board(board_config, args.board, port_path)
+        ensure_i18n(args.board, board_path)
 
     # 检查模块
     ensure_modules(board_config, port_path)
@@ -778,7 +802,8 @@ def build(args):
 
     # 部署
     if args.deploy:
-        run([str(REPO / "deploy.py"), args.board])
+        say(f"deploying {args.board}")
+        run(['python3', str(REPO / "deploy.py"), args.board])
 
     # 发布
     if args.release:
