@@ -121,8 +121,8 @@ lvgl_font_default: font_puhui_16
 
 `ensure_modules()` 按顺序处理每个条目：
 
-1. `modules/<路径>` 存在 → `include(".../modules/<路径>")`（例如 `display/st77xx`、`lvgl/esp32`、`camera`、`vision`、`utils`、`blerepl`）。
-2. 否则 `boards/<路径>` 存在 → `include(".../boards/<路径>")`（例如 `<vendor>/extmod`、`<vendor>/extmod/audio`）。
+1. `modules/<路径>` 存在 → `include(".../modules/<路径>")`（例如 `display/st77xx`、`lvgl/esp32`、`camera`、`vision`、`utils`、`blerepl`、`audio`）。
+2. 否则 `boards/<路径>` 存在 → `include(".../boards/<路径>")`（例如 `<vendor>/extmod`）。
 3. 否则当作 micropython-lib 包 → `require("<路径>")`（例如 `aioble`、`aiohttp`、`ntptime`）。
 
 当前仓库可直接使用的本地模块：
@@ -130,6 +130,7 @@ lvgl_font_default: font_puhui_16
 - 显示：`display/st77xx`（ST7735/ST7789）、`display/ili9341`
 - LVGL：`lvgl`（完整绑定）、`lvgl/esp32`（ESP32 端口 + 驱动）
 - 视觉/相机：`camera`、`vision`
+- 音频/语音：`audio`（`speech`/`audio`/`es8389`）
 - 通用：`utils`、`app`、`blerepl`
 - 板卡扩展：`<vendor>/extmod`
 
