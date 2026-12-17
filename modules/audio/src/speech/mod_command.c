@@ -30,6 +30,13 @@ static void command_release(speech_command_obj_t* self) {
   }
   if (self->model_data != NULL && self->iface != NULL) {
     self->iface->destroy(self->model_data);
+    // MultiNet's destroy unconditionally calls esp_mn_commands_free(), clearing
+    // the process-wide command table. Detach any other instance that still
+    // thinks it owns the table so its next operation re-allocates it.
+    if (s_commands_owner != NULL) {
+      s_commands_owner->owns_commands = false;
+      s_commands_owner = NULL;
+    }
   }
   self->model_data = NULL;
   self->iface = NULL;
@@ -53,6 +60,24 @@ static void command_ensure_live(speech_command_obj_t* self) {
   }
 }
 
+// MultiNet6/7 split phrases on spaces only and pass every token to sp_encode(),
+// which returns NULL for a token made only of whitespace; esp-sr then
+// dereferences it. Reject control characters and whitespace-only phrases before
+// handing them over.
+static bool command_phrase_ok(const char* text) {
+  bool has_token = false;
+  for (const char* p = text; *p != '\0'; p++) {
+    unsigned char c = (unsigned char)*p;
+    if (c < 0x20 || c == 0x7f) {
+      return false;
+    }
+    if (c != ' ') {
+      has_token = true;
+    }
+  }
+  return has_token;
+}
+
 static void command_commands_ensure(speech_command_obj_t* self) {
   command_ensure_live(self);
   if (s_commands_owner == self) {
@@ -73,10 +98,17 @@ static void command_commands_ensure(speech_command_obj_t* self) {
 static void command_commands_update_into(speech_command_obj_t* self, mp_obj_t rejected) {
   command_commands_ensure(self);
   esp_mn_error_t* errors = esp_mn_commands_update();
-  if (errors == NULL) {
+  if (errors == NULL || errors->phrases == NULL) {
     return;
   }
-  for (int i = 0; i < errors->num; i++) {
+  int num = errors->num;
+  if (num < 0) {
+    num = 0;
+  }
+  if (num > ESP_MN_MAX_PHRASE_NUM) {
+    num = ESP_MN_MAX_PHRASE_NUM;
+  }
+  for (int i = 0; i < num; i++) {
     esp_mn_phrase_t* phrase = errors->phrases[i];
     if (phrase != NULL && phrase->string != NULL) {
       mp_obj_list_append(rejected, mp_obj_new_str(phrase->string, strlen(phrase->string)));
@@ -218,11 +250,14 @@ static mp_obj_t command_set_commands(mp_obj_t self_in, mp_obj_t commands_in) {
   mp_obj_t rejected = mp_obj_new_list(0, NULL);
   mp_obj_t iterable = mp_getiter(commands_in, NULL);
   mp_obj_t item;
-  int command_id = 0;
+  // MultiNet6/7 index their per-command arrays with (command_id - 1), so ids
+  // must start at 1; id 0 writes one word before the array (heap block header),
+  // corrupting the heap and rebooting the chip.
+  int command_id = 1;
   while ((item = mp_iternext(iterable)) != MP_OBJ_STOP_ITERATION) {
     size_t len = 0;
     const char* text = mp_obj_str_get_data(item, &len);
-    if (esp_mn_commands_add(command_id, text) != ESP_OK) {
+    if (!command_phrase_ok(text) || esp_mn_commands_add(command_id, text) != ESP_OK) {
       mp_obj_list_append(rejected, mp_obj_new_str(text, len));
       continue;
     }
@@ -237,7 +272,17 @@ static MP_DEFINE_CONST_FUN_OBJ_2(command_set_commands_obj, command_set_commands)
 static mp_obj_t command_add_command(mp_obj_t self_in, mp_obj_t id_in, mp_obj_t string_in) {
   speech_command_obj_t* self = MP_OBJ_TO_PTR(self_in);
   command_commands_ensure(self);
-  esp_err_t err = esp_mn_commands_add(mp_obj_get_int(id_in), mp_obj_str_get_str(string_in));
+  int command_id = mp_obj_get_int(id_in);
+  // esp_mn_phrase_t stores command_id as int16_t and MultiNet6/7 index their
+  // arrays with (command_id - 1), so only 1..INT16_MAX are valid.
+  if (command_id < 1 || command_id > INT16_MAX) {
+    mp_raise_msg(&mp_type_ValueError, MP_ERROR_TEXT("command id must be between 1 and 32767"));
+  }
+  const char* text = mp_obj_str_get_str(string_in);
+  if (!command_phrase_ok(text)) {
+    mp_raise_msg(&mp_type_ValueError, MP_ERROR_TEXT("command phrase must be non-empty and contain no control characters"));
+  }
+  esp_err_t err = esp_mn_commands_add(command_id, text);
   if (err != ESP_OK) {
     audio_raise_esp_err(err, "esp_mn_commands_add");
   }

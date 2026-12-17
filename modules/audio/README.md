@@ -534,7 +534,7 @@ mn = speech.Command(model=None, duration=6000, language="cn")
 
 mn.model, mn.chunk_size, mn.sample_rate, mn.chunk_num, mn.language
 
-# 命令 id 依次为 0,1,2；返回 MultiNet 无法生效的短语列表
+# 命令 id 依次为 1,2,3；返回 MultiNet 无法生效的短语列表
 rejected = mn.set_commands(["kai deng", "guan deng", "da kai kong tiao"])
 
 state = mn.detect(buf)        # MN_STATE_DETECTING / DETECTED / TIMEOUT
@@ -559,7 +559,7 @@ mn.deinit()
 其它方法：
 
 ```python
-mn.add_command(10, "guan bi kong tiao")  # 追加单条命令，失败时抛 OSError
+mn.add_command(10, "guan bi kong tiao")  # 追加单条命令（id 需 1..32767），失败时抛 OSError
 mn.clear_commands()
 mn.update_commands()                     # 返回无法生效的短语
 mn.check_command("kai deng")             # 模型支持时返回 bool，否则抛 OSError
@@ -571,7 +571,12 @@ mn.set_threshold(0.8)
 `set_commands()` / `update_commands()` 返回的列表包含**所有**没能生效的短语：
 既包括 `esp_mn_commands_add()` 因格式非法拒绝的，也包括 `esp_mn_commands_update()`
 建 FST 时拒绝的。`set_commands()` 会先清空命令表，并且**只有成功加入的命令才消耗
-id**（id 从 0 开始按顺序分配），失败短语不会留下空洞。
+id**（id 从 1 开始按顺序分配），失败短语不会留下空洞。
+
+> **命令 id 必须 >= 1**：MultiNet6/7 内部按 `command_id - 1` 索引内部数组。
+> id=0 会写到数组前一个 word（堆块 header）：只有 1 条命令时 `update_commands()`
+> 内直接重启；多条命令时破坏堆头，退出语音模式销毁模型（`deinit()`）时重启。
+> 因此 `audio_cmd_map` 等映射表应使用 `id - 1` 作下标。
 
 命令格式取决于模型语言：
 
